@@ -53,13 +53,14 @@ enter   connect                     a   add a host
 t       transfer files              e   edit the selected host
 s       transfer files as root      d   delete the selected host
 f       port forwarding             k   keys (import, move into ~/.ssh/keys)
-/       filter the list             u   upgrade gossh
+/       filter the hosts             u   upgrade gossh
 p       pin / unpin the host        q   quit
 ?       show all keys
 ```
 
-Pinned hosts and the last few you used are listed first, under their own
-headings. Pins and recents live in gossh's own file (`state.json` in your user
+Hosts are shown as cards, up to 4 a row depending on the terminal width (move
+with the arrow keys). A Pinned section is always at the top, then the hosts you
+used recently, then all hosts. Pins and recents live in gossh's own file (`state.json` in your user
 config dir, e.g. `%APPDATA%\gossh` or `~/.config/gossh`), never in `~/.ssh/config`.
 
 A few shortcuts still work from the shell:
