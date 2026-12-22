@@ -54,8 +54,13 @@ t       transfer files              e   edit the selected host
 s       transfer files as root      d   delete the selected host
 f       port forwarding             k   keys (import, move into ~/.ssh/keys)
 /       filter the list             u   upgrade gossh
-?       show all keys               q   quit
+p       pin / unpin the host        q   quit
+?       show all keys
 ```
+
+Pinned hosts and the last few you used are listed first, under their own
+headings. Pins and recents live in gossh's own file (`state.json` in your user
+config dir, e.g. `%APPDATA%\gossh` or `~/.config/gossh`), never in `~/.ssh/config`.
 
 A few shortcuts still work from the shell:
 

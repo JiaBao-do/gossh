@@ -19,18 +19,7 @@ import (
 // version is set at build time via -ldflags "-X main.version=..."
 var version = "dev"
 
-// Implement list.Item interface for Bubble Tea
-func (e SSHEntry) Title() string { return e.Alias }
-func (e SSHEntry) Description() string {
-	desc := e.HostName
-	if e.User != "" {
-		desc += fmt.Sprintf(" • %s", e.User)
-	}
-	if e.Port != "" {
-		desc += fmt.Sprintf(" :%s", e.Port)
-	}
-	return desc
-}
+// FilterValue makes hosts filterable in the Bubble Tea list.
 func (e SSHEntry) FilterValue() string { return e.Alias + e.HostName + e.User }
 
 // --- Main ---
@@ -82,6 +71,7 @@ func printHelp() {
 	fmt.Println("  enter  connect           t  transfer files       s  transfer files as root (sudo)")
 	fmt.Println("  f      port forwarding   a  add host             e  edit host")
 	fmt.Println("  d      delete host       k  manage keys          u  upgrade gossh")
+	fmt.Println("  p      pin / unpin host (pinned and recent hosts are listed first)")
 	fmt.Println("  /      filter            ?  more keys            q  quit")
 	fmt.Println()
 	fmt.Println("Existing hosts are never changed automatically, and ~/.ssh/config is backed")
@@ -119,7 +109,7 @@ func waitForEnter() {
 // --- Bubble Tea TUI (The Main Menu) ---
 
 var (
-	docStyle       = lipgloss.NewStyle().Margin(1, 2)
+	docStyle       = lipgloss.NewStyle().Margin(0, 1)
 	menuOKStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("#87D787"))
 	menuErrorStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#FF5F5F"))
 )
@@ -130,6 +120,8 @@ type model struct {
 	action    string // "" means quit
 	status    string
 	statusErr bool
+	entries   []SSHEntry
+	state     hostState
 }
 
 // menuActions maps keys to actions; the bool says whether a host must be selected.
@@ -158,9 +150,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.String() == "ctrl+c" {
 			return m, tea.Quit
 		}
+		if msg.String() == "p" && !m.list.SettingFilter() {
+			return m.togglePin()
+		}
 		if a, ok := menuActions[msg.String()]; ok && !m.list.SettingFilter() {
 			if a.needsHost {
-				i, ok := m.list.SelectedItem().(SSHEntry)
+				i, ok := m.list.SelectedItem().(hostItem)
 				if !ok {
 					m.status, m.statusErr = "No host selected. Press a to add one.", true
 					return m, nil
@@ -177,6 +172,31 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	var cmd tea.Cmd
 	m.list, cmd = m.list.Update(msg)
+	if k, ok := msg.(tea.KeyMsg); ok {
+		skipHeader(&m.list, k.String() == "up" || k.String() == "pgup" || k.String() == "left")
+	}
+	return m, cmd
+}
+
+func (m model) togglePin() (tea.Model, tea.Cmd) {
+	h, ok := m.list.SelectedItem().(hostItem)
+	if !ok {
+		return m, nil
+	}
+	m.state = loadState() // pick up recents saved since the menu opened
+	pinned := m.state.togglePin(h.Alias)
+	if err := saveState(m.state); err != nil {
+		m.status, m.statusErr = "Saving pins: "+err.Error(), true
+		return m, nil
+	}
+	m.status, m.statusErr = "Unpinned "+h.Alias, false
+	if pinned {
+		m.status = "Pinned " + h.Alias
+	}
+	cmd := m.list.SetItems(buildItems(m.entries, m.state))
+	if !m.list.IsFiltered() {
+		selectAlias(&m.list, h.Alias)
+	}
 	return m, cmd
 }
 
@@ -193,13 +213,9 @@ func (m model) View() string {
 
 // pickHost shows the host list until the user picks an action.
 func pickHost(entries []SSHEntry, status string, statusErr bool) (action, alias string, err error) {
+	state := loadState()
 	visible := hosts(entries)
-	items := make([]list.Item, len(visible))
-	for i, e := range visible {
-		items[i] = e
-	}
-
-	l := list.New(items, list.NewDefaultDelegate(), 0, 0)
+	l := list.New(buildItems(entries, state), newHostDelegate(entries), 0, 0)
 	l.Title = "SSH Servers"
 	l.SetShowStatusBar(false)
 	l.SetFilteringEnabled(true)
@@ -216,14 +232,15 @@ func pickHost(entries []SSHEntry, status string, statusErr bool) (action, alias 
 		return key.NewBinding(key.WithKeys(k), key.WithHelp(k, help))
 	}
 	short := []key.Binding{bind("enter", "connect"), bind("t", "files"), bind("f", "forward"), bind("a", "add"), bind("e", "edit")}
-	full := append(short, bind("s", "files as root"), bind("d", "delete"), bind("k", "keys"), bind("u", "upgrade gossh"))
+	full := append(short, bind("p", "pin/unpin"), bind("s", "files as root"), bind("d", "delete"), bind("k", "keys"), bind("u", "upgrade gossh"))
 	l.AdditionalShortHelpKeys = func() []key.Binding { return short }
 	l.AdditionalFullHelpKeys = func() []key.Binding { return full }
 
 	if status == "" && len(visible) == 0 {
 		status = "No hosts yet. Press a to add one."
 	}
-	final, err := tea.NewProgram(model{list: l, status: status, statusErr: statusErr}, tea.WithAltScreen()).Run()
+	skipHeader(&l, false)
+	final, err := tea.NewProgram(model{list: l, status: status, statusErr: statusErr, entries: entries, state: state}, tea.WithAltScreen()).Run()
 	if err != nil {
 		return "", "", err
 	}
@@ -247,6 +264,11 @@ func runMenu(path string) {
 		}
 		if action == "" {
 			return
+		}
+
+		switch action {
+		case "connect", "files", "files-sudo", "forward":
+			recordUse(alias)
 		}
 
 		var msg string
@@ -525,6 +547,11 @@ func editHost(path string, alias string) (string, error) {
 	entries[idx] = entry
 	if err := writeConfig(path, entries); err != nil {
 		return "", fmt.Errorf("saving: %w", err)
+	}
+	if entry.Alias != alias {
+		s := loadState()
+		s.rename(alias, entry.Alias)
+		saveState(s) // shortcut: a failed save only loses the pin, the host itself is saved
 	}
 	return "Updated " + entry.Alias, nil
 }
