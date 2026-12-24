@@ -1,6 +1,11 @@
 package main
 
-import "testing"
+import (
+	"net"
+	"strconv"
+	"strings"
+	"testing"
+)
 
 func TestParseForwardSpec(t *testing.T) {
 	cases := []struct {
@@ -68,5 +73,33 @@ func TestLastForward(t *testing.T) {
 	}
 	if _, _, ok := lastForward("other", "-L"); ok {
 		t.Error("other host should have nothing saved")
+	}
+}
+
+func TestCheckLocalPort(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+	if err := checkLocalPort(port); err == nil || !strings.Contains(err.Error(), port) {
+		t.Fatalf("busy port: got %v", err)
+	}
+	l.Close()
+	if err := checkLocalPort(port); err != nil {
+		t.Fatalf("freed port: %v", err)
+	}
+}
+
+// A leftover forward holding only [::1]:port must still be reported.
+func TestCheckLocalPortIPv6(t *testing.T) {
+	l, err := net.Listen("tcp", "[::1]:0")
+	if err != nil {
+		t.Skip("no IPv6 loopback")
+	}
+	defer l.Close()
+	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+	if err := checkLocalPort(port); err == nil {
+		t.Fatal("port busy on ::1 was reported free")
 	}
 }

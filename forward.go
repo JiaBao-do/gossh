@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"net"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -103,14 +105,32 @@ func parseForwardSpec(spec, via string) (forward, error) {
 	return forward{}, fmt.Errorf("unknown forward type %q (use L, R or D)", kind)
 }
 
-// portFree reports whether a local TCP port can be bound.
-func portFree(port string) bool {
-	l, err := net.Listen("tcp", "127.0.0.1:"+port)
-	if err != nil {
-		return false
+// checkLocalPort returns why a local TCP port can't be bound, or nil if it can.
+// Both loopbacks are checked: ssh listens on 127.0.0.1 and ::1, and starts if
+// only one is free, while apps using "localhost" often try ::1 first.
+func checkLocalPort(port string) error {
+	addrs := []string{"127.0.0.1"}
+	if l, err := net.Listen("tcp", "[::1]:0"); err == nil { // skip ::1 on machines without IPv6
+		l.Close()
+		addrs = append(addrs, "::1")
 	}
-	l.Close()
-	return true
+	var err error
+	for _, a := range addrs {
+		var l net.Listener
+		if l, err = net.Listen("tcp", net.JoinHostPort(a, port)); err != nil {
+			break
+		}
+		l.Close()
+	}
+	if err == nil {
+		return nil
+	}
+	// Not always "in use": ports below 1024 need root on Linux/macOS, and Windows reserves some ranges.
+	msg := fmt.Sprintf("can't use local port %s (%v); pick another local port", port, err)
+	if n, _ := strconv.Atoi(port); n < 1024 && runtime.GOOS != "windows" {
+		msg += fmt.Sprintf(", e.g. %d: ports below 1024 need root here", n+8000)
+	}
+	return errors.New(msg)
 }
 
 // startForwards validates specs and runs ssh until the user presses Ctrl+C.
@@ -121,8 +141,10 @@ func startForwards(host string, specs []string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if f.local != "" && !portFree(f.local) {
-			return "", fmt.Errorf("local port %s is already in use; pick another one", f.local)
+		if f.local != "" {
+			if err := checkLocalPort(f.local); err != nil {
+				return "", err
+			}
 		}
 		fwds = append(fwds, f)
 	}
@@ -142,6 +164,7 @@ func startForwards(host string, specs []string) (string, error) {
 	}
 	saveState(s) // failing to save only means retyping it next time
 
+	fmt.Println(cardDimStyle.Render("Running: " + sshBinary() + " " + strings.Join(sshArgs, " ")))
 	fmt.Println("Press Ctrl+C to stop and go back to gossh.")
 	if code := runSSH(sshArgs...); code == 255 {
 		waitForEnter()

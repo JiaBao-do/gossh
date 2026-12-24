@@ -79,7 +79,7 @@ func runSSH(args ...string) int {
 	sshPath := sshBinary()
 
 	// ssh handles Ctrl+C itself (e.g. to stop a forward); don't let it kill gossh first.
-	signal.Ignore(os.Interrupt)
+	defer catchInterrupt()()
 
 	cmd := exec.Command(sshPath, args...)
 	cmd.Stdin = os.Stdin
@@ -93,6 +93,15 @@ func runSSH(args ...string) int {
 		return 1
 	}
 	return 0
+}
+
+// catchInterrupt makes gossh survive Ctrl+C until the returned func is called.
+// It catches rather than ignores: an ignored SIGINT is inherited by ssh, which
+// then can't be stopped with Ctrl+C (a -N port forward hangs).
+func catchInterrupt() (stop func()) {
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, os.Interrupt)
+	return func() { signal.Stop(c) }
 }
 
 // waitForEnter keeps output (like an ssh error) on screen before the menu
