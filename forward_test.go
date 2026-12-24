@@ -40,3 +40,33 @@ func TestParseForwardSpec(t *testing.T) {
 		}
 	}
 }
+
+func TestLastForward(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("AppData", dir)         // os.UserConfigDir on Windows
+	t.Setenv("XDG_CONFIG_HOME", dir) // and on Linux
+	t.Setenv("HOME", dir)            // and on macOS
+
+	var s hostState
+	s.rememberForward("prod", "5433:db.internal:5432")
+	s.rememberForward("prod", "D:1081")
+	s.rememberForward("prod", "R:9000:localhost:3000")
+	if err := saveState(s); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct{ flag, port, target string }{
+		{"-L", "5433", "db.internal:5432"},
+		{"-R", "9000", "localhost:3000"},
+		{"-D", "1081", ""},
+	}
+	for _, c := range cases {
+		port, target, ok := lastForward("prod", c.flag)
+		if !ok || port != c.port || target != c.target {
+			t.Errorf("%s: got %q %q %v", c.flag, port, target, ok)
+		}
+	}
+	if _, _, ok := lastForward("other", "-L"); ok {
+		t.Error("other host should have nothing saved")
+	}
+}

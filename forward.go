@@ -134,6 +134,14 @@ func startForwards(host string, specs []string) (string, error) {
 		sshArgs = append(sshArgs, f.flag, f.value)
 	}
 	sshArgs = append(sshArgs, host)
+
+	// Saved as soon as it starts: ssh may exit non-zero on Ctrl+C even after working fine.
+	s := loadState()
+	for _, spec := range specs {
+		s.rememberForward(host, spec)
+	}
+	saveState(s) // failing to save only means retyping it next time
+
 	fmt.Println("Press Ctrl+C to stop and go back to gossh.")
 	if code := runSSH(sshArgs...); code == 255 {
 		waitForEnter()
@@ -142,9 +150,32 @@ func startForwards(host string, specs []string) (string, error) {
 	return "Stopped forwarding through " + host, nil
 }
 
-// forwardInteractive guides the user through a single forward.
+// lastForward returns host's most recent saved forward with flag ("-L", "-R"
+// or "-D"), split into its first port and its host:port target.
+func lastForward(host, flag string) (port, target string, ok bool) {
+	for _, spec := range loadState().Forwards[host] {
+		f, err := parseForwardSpec(spec, host)
+		if err != nil || f.flag != flag {
+			continue
+		}
+		if flag == "-D" {
+			return f.value, "", true
+		}
+		port, target, _ = strings.Cut(f.value, ":")
+		return port, target, true
+	}
+	return "", "", false
+}
+
+// forwardInteractive guides the user through a single forward, pre-filled
+// with what they entered last time on this host.
 func forwardInteractive(host string) (string, error) {
 	kind := "L"
+	if saved := loadState().Forwards[host]; len(saved) > 0 {
+		if f, err := parseForwardSpec(saved[0], host); err == nil {
+			kind = f.flag[1:]
+		}
+	}
 	if err := huh.NewSelect[string]().
 		Title("What do you want to do?").
 		Options(
@@ -161,6 +192,9 @@ func forwardInteractive(host string) (string, error) {
 	switch kind {
 	case "L":
 		target, local := "localhost:80", ""
+		if p, t, ok := lastForward(host, "-L"); ok {
+			target, local = t, p
+		}
 		if err := huh.NewForm(huh.NewGroup(
 			huh.NewInput().
 				Title("Remote service (host:port, as seen from "+host+")").
@@ -183,6 +217,9 @@ func forwardInteractive(host string) (string, error) {
 
 	case "R":
 		remote, target := "", "localhost:3000"
+		if p, t, ok := lastForward(host, "-R"); ok {
+			remote, target = p, t
+		}
 		if err := huh.NewForm(huh.NewGroup(
 			huh.NewInput().
 				Title("Local service (host:port on this machine)").
@@ -204,6 +241,9 @@ func forwardInteractive(host string) (string, error) {
 
 	case "D":
 		port := "1080"
+		if p, _, ok := lastForward(host, "-D"); ok {
+			port = p
+		}
 		if err := huh.NewInput().
 			Title("Local SOCKS port").
 			Value(&port).

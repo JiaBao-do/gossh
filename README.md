@@ -104,6 +104,10 @@ Select a host and press `f`. Pick what you want:
 Busy local ports are reported before connecting. Ctrl+C stops the forward
 and brings you back to gossh.
 
+gossh remembers what you entered on each host (in its `state.json`): next
+time you press `f` the form is already filled with your last forward of that
+kind, so you only confirm it or change what's different.
+
 ### File transfer
 
 Select a host and press `t` (or `s` to work as root through `sudo`, e.g. to

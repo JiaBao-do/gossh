@@ -7,12 +7,17 @@ import (
 	"slices"
 )
 
-const maxRecent = 4 // one row of cards
+const (
+	maxRecent   = 4 // one row of cards
+	maxForwards = 5 // saved port forwards per host
+)
 
 // hostState is gossh's own memory of hosts, kept out of ~/.ssh/config.
 type hostState struct {
 	Pinned []string `json:"pinned"`
 	Recent []string `json:"recent"` // most recent first
+	// Forwards maps a host alias to the forward specs used through it, most recent first.
+	Forwards map[string][]string `json:"forwards,omitempty"`
 }
 
 func statePath() (string, error) {
@@ -70,7 +75,24 @@ func (s *hostState) touch(alias string) {
 	}
 }
 
+// rememberForward moves spec to the front of alias's saved forwards.
+func (s *hostState) rememberForward(alias, spec string) {
+	if s.Forwards == nil {
+		s.Forwards = map[string][]string{}
+	}
+	l := slices.DeleteFunc(s.Forwards[alias], func(x string) bool { return x == spec })
+	l = append([]string{spec}, l...)
+	if len(l) > maxForwards {
+		l = l[:maxForwards]
+	}
+	s.Forwards[alias] = l
+}
+
 func (s *hostState) rename(old, new string) {
+	if f, ok := s.Forwards[old]; ok {
+		delete(s.Forwards, old)
+		s.Forwards[new] = f
+	}
 	for _, l := range [][]string{s.Pinned, s.Recent} {
 		for i, a := range l {
 			if a == old {

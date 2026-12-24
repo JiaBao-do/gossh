@@ -88,3 +88,20 @@ func TestCardWidth(t *testing.T) {
 		}
 	}
 }
+
+func TestRememberForward(t *testing.T) {
+	var s hostState
+	for _, spec := range []string{"1:db:1", "2:db:2", "3:db:3", "4:db:4", "5:db:5", "6:db:6", "2:db:2"} {
+		s.rememberForward("prod", spec)
+	}
+	// most recent first, reused one moved up, oldest dropped past maxForwards
+	want := []string{"2:db:2", "6:db:6", "5:db:5", "4:db:4", "3:db:3"}
+	if got := s.Forwards["prod"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+
+	s.rename("prod", "prod2")
+	if _, ok := s.Forwards["prod"]; ok || len(s.Forwards["prod2"]) != 5 {
+		t.Fatalf("rename: %v", s.Forwards)
+	}
+}
